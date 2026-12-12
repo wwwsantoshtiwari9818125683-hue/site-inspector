@@ -41,7 +41,7 @@ async function discoverApiDocs(origin) {
     try {
       const r = await fetch(url, {
         headers: {
-          'user-agent': 'SiteInspector/1.0 (public and private-data-only)',
+          'user-agent': 'SiteInspector/1.0 (private and public-data-only)',
           accept: 'application/json, text/plain, */*',
         },
       });
@@ -220,7 +220,7 @@ export async function onRequestGet({ request }) {
   const apiDocs = await discoverApiDocs(new URL(current).origin);
 
   // Security header audit
-  const checks = {
+  const headerChecks = {
     'strict-transport-security': 'HSTS',
     'content-security-policy': 'CSP',
     'x-frame-options': 'X-Frame-Options',
@@ -228,12 +228,12 @@ export async function onRequestGet({ request }) {
     'referrer-policy': 'Referrer-Policy',
     'permissions-policy': 'Permissions-Policy',
   };
-  const security = Object.entries(checks).map(([k, label]) => ({
+  const securityChecks = Object.entries(headerChecks).map(([k, label]) => ({
     header: label,
     present: Boolean(headers[k]),
     value: headers[k] || null,
   }));
-  const score = security.filter((s) => s.present).length;
+  const score = securityChecks.filter((s) => s.present).length;
 
   return json({
     target: target.href,
@@ -242,11 +242,11 @@ export async function onRequestGet({ request }) {
     timing: { ttfbMs, totalMs },
     redirects,
     headers,
-    security: { score, max: security.length, checks },
+    security: { score, max: securityChecks.length, checks: securityChecks },
     dns,
     tls,
     files,
     apiDocs,
     tech: detectTech(headers, body),
   });
-    }
+}
