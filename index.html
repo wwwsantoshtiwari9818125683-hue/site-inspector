@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Site Inspector</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.5 system-ui,-apple-system,sans-serif;background:#0b0f14;color:#e6edf3}
+  header{padding:48px 20px 24px;text-align:center;border-bottom:1px solid #1f2937}
+  h1{margin:0 0 6px;font-size:26px}
+  .sub{color:#8b949e;margin:0 0 22px;font-size:14px}
+  form{display:flex;gap:8px;max-width:520px;margin:0 auto}
+  input{flex:1;padding:12px 14px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:15px}
+  input:focus{outline:none;border-color:#f6821f}
+  button{padding:12px 20px;border:0;border-radius:8px;background:#f6821f;color:#0b0f14;font-weight:600;font-size:15px;cursor:pointer}
+  button:hover{background:#ff9a3c}
+  main{max-width:860px;margin:0 auto;padding:24px 20px 60px}
+  .card{background:#11161d;border:1px solid #1f2937;border-radius:10px;padding:18px 20px;margin-bottom:16px}
+  .card h2{margin:0 0 12px;font-size:15px;text-transform:uppercase;letter-spacing:.5px;color:#8b949e}
+  .card.err{border-color:#7f1d1d;color:#fca5a5}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:7px 0;vertical-align:top;border-bottom:1px solid #1a2029}
+  tr:last-child th,tr:last-child td{border-bottom:0}
+  th{color:#8b949e;font-weight:500;width:38%;padding-right:14px;word-break:break-word}
+  td{word-break:break-word;font-family:ui-monospace,monospace;font-size:13px}
+  .muted{color:#8b949e}
+  .small{font-size:12px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{background:#1f2937;border-radius:999px;padding:4px 12px;font-size:13px}
+  .badge{background:#1f2937;border-radius:999px;padding:2px 9px;font-size:12px;color:#e6edf3}
+  .ok{color:#3fb950}
+  .bad{color:#f85149}
+</style>
+</head>
+<body>
+<header>
+  <h1>Site Inspector</h1>
+  <p class="sub">Public data only — DNS, TLS, headers, tech stack</p>
+  <form id="f">
+    <input id="u" placeholder="example.com" autocomplete="off" required>
+    <button type="submit">Inspect</button>
+  </form>
+</header>
+<main id="out"></main>
+<script>
+const form = document.getElementById('f');
+const input = document.getElementById('u');
+const out = document.getElementById('out');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const kv = (o) => '<table>' + Object.entries(o).map(([k,v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('') + '</table>';
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = input.value.trim();
+  if (!url) return;
+  out.innerHTML = '<p class="muted">Inspecting…</p>';
+  try {
+    const r = await fetch('/api/inspect?url=' + encodeURIComponent(url));
+    const d = await r.json();
+    if (!r.ok) { out.innerHTML = `<div class="card err">${esc(d.error || 'Request failed')}</div>`; return; }
+    render(d);
+  } catch (err) {
+    out.innerHTML = `<div class="card err">${esc(err.message)}</div>`;
+  }
+});
+
+function render(d) {
+  const p = [];
+
+  p.push(`<div class="card"><h2>Overview</h2>${kv({
+    'Final URL': d.finalUrl,
+    'HTTP status': d.status,
+    'TTFB': d.timing.ttfbMs + ' ms',
+    'Total': d.timing.totalMs + ' ms',
+    'Redirects': d.redirects.length,
+    'Security headers': d.security.score + '/' + d.security.max
+  })}</div>`);
+
+  p.push(`<div class="card"><h2>Tech stack</h2>${d.tech.length
+    ? '<div class="chips">' + d.tech.map(t => `<span class="chip">${esc(t)}</span>`).join('') + '</div>'
+    : '<p class="muted">Nothing detected</p>'}</div>`);
+
+  p.push(`<div class="card"><h2>Security headers <span class="badge">${d.security.score}/${d.security.max}</span></h2><table>${
+    d.security.checks.map(c => `<tr><th>${esc(c.header)}</th><td>${c.present ? '<span class="ok">present</span>' : '<span class="bad">missing</span>'}</td></tr>`).join('')
+  }</table></div>`);
+
+  const rows = Object.entries(d.dns).filter(([, v]) => v.length)
+    .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v.map(esc).join('<br>')}</td></tr>`).join('');
+  p.push(`<div class="card"><h2>DNS</h2>${rows ? `<table>${rows}</table>` : '<p class="muted">No records found</p>'}</div>`);
+
+  if (d.tls) p.push(`<div class="card"><h2>TLS certificate</h2>${kv({
+    'Issuer': d.tls.issuer,
+    'Valid from': d.tls.notBefore,
+    'Valid to': d.tls.notAfter,
+    'Certificates seen': d.tls.totalCerts
+  })}<p class="muted small">Names: ${esc(d.tls.names.join(', '))}</p></div>`) 
+
