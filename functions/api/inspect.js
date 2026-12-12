@@ -19,6 +19,79 @@ async function doh(name, type) {
   }
 }
 
+const API_DOC_PATHS = [
+  '/openapi.json',
+  '/openapi.yaml',
+  '/swagger.json',
+  '/swagger/v1/swagger.json',
+  '/v3/api-docs',
+  '/api-docs',
+  '/api/docs',
+  '/api/swagger.json',
+  '/.well-known/openapi.json',
+  '/graphql',
+];
+
+async function discoverApiDocs(origin) {
+  const found = [];
+  let spec = null;
+
+  for (const path of API_DOC_PATHS) {
+    const url = new URL(path, origin).href;
+    try {
+      const r = await fetch(url, {
+        headers: {
+          'user-agent': 'SiteInspector/1.0 (public-data-only)',
+          accept: 'application/json, text/plain, */*',
+        },
+      });
+      if (!r.ok) continue;
+
+      const ct = r.headers.get('content-type') || '';
+      const text = (await r.text()).slice(0, 500000);
+
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {}
+
+      const isSpec = parsed && (parsed.openapi || parsed.swagger || parsed.paths);
+      const isGraphql = /graphql/i.test(text) && /(__schema|queryType|introspection)/i.test(text);
+
+      if (isSpec) {
+        found.push({
+          url,
+          kind: 'OpenAPI / Swagger',
+          title: (parsed.info && parsed.info.title) || null,
+          version: (parsed.info && parsed.info.version) || null,
+        });
+        if (!spec) {
+          spec = {
+            url,
+            title: (parsed.info && parsed.info.title) || null,
+            version: (parsed.info && parsed.info.version) || null,
+            servers: (parsed.servers || []).map((s) => s.url).slice(0, 5),
+            endpoints: Object.entries(parsed.paths || {})
+              .slice(0, 60)
+              .map(([p, ops]) => ({
+                path: p,
+                methods: Object.keys(ops || {})
+                  .filter((m) => ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'].includes(m))
+                  .map((m) => m.toUpperCase()),
+              })),
+          };
+        }
+      } else if (isGraphql) {
+        found.push({ url, kind: 'GraphQL introspection', title: null, version: null });
+      } else if (ct.includes('html') && /swagger|redoc|api docs/i.test(text)) {
+        found.push({ url, kind: 'API docs page (HTML)', title: null, version: null });
+      }
+    } catch {}
+  }
+
+  return { found, spec };
+}
+
 function detectTech(h, body) {
   const t = new Set();
   if (h['cf-ray']) t.add('Cloudflare');
@@ -87,7 +160,9 @@ export async function onRequestGet({ request }) {
   const ttfbMs = Date.now() - started;
 
   const headers = {};
-  res.headers.forEach((v, k) => { headers[k] = v; });
+  res.headers.forEach((v, k) => {
+    headers[k] = v;
+  });
 
   let body = '';
   try {
@@ -125,22 +200,27 @@ export async function onRequestGet({ request }) {
   // Publicly published files
   const files = {};
   for (const [key, path] of [
-    ['robots.txt', '/robots.txt'],
-    ['sitemap.xml', '/sitemap.xml'],
-    ['security.txt', '/.well-known/security.txt'],
+    ['robots', '/robots.txt'],
+    ['sitemap', '/sitemap.xml'],
+    ['securityTxt', '/.well-known/security.txt'],
   ]) {
     try {
       const r = await fetch(new URL(path, target.origin).href, {
         headers: { 'user-agent': 'SiteInspector/1.0' },
       });
-      files[key] = { found: r.ok, status: r.status };
+      files[key] = r.ok
+        ? { found: true, status: r.status, preview: (await r.text()).slice(0, 400) }
+        : { found: false, status: r.status };
     } catch {
       files[key] = { found: false, status: 0 };
     }
   }
 
+  // Public API documentation (only what the site publishes openly)
+  const apiDocs = await discoverApiDocs(new URL(current).origin);
+
   // Security header audit
-  const wanted = {
+  const checks = {
     'strict-transport-security': 'HSTS',
     'content-security-policy': 'CSP',
     'x-frame-options': 'X-Frame-Options',
@@ -148,11 +228,12 @@ export async function onRequestGet({ request }) {
     'referrer-policy': 'Referrer-Policy',
     'permissions-policy': 'Permissions-Policy',
   };
-  const checks = Object.entries(wanted).map(([k, label]) => ({
+  const security = Object.entries(checks).map(([k, label]) => ({
     header: label,
     present: Boolean(headers[k]),
     value: headers[k] || null,
   }));
+  const score = security.filter((s) => s.present).length;
 
   return json({
     target: target.href,
@@ -161,10 +242,11 @@ export async function onRequestGet({ request }) {
     timing: { ttfbMs, totalMs },
     redirects,
     headers,
-    security: { score: checks.filter((c) => c.present).length, max: checks.length, checks },
+    security: { score, max: security.length, checks },
     dns,
     tls,
     files,
+    apiDocs,
     tech: detectTech(headers, body),
   });
-                                       }
+    }
