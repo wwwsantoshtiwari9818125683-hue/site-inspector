@@ -15,6 +15,7 @@
   input:focus{outline:none;border-color:#f6821f}
   button{padding:12px 20px;border:0;border-radius:8px;background:#f6821f;color:#0b0f14;font-weight:600;font-size:15px;cursor:pointer}
   button:hover{background:#ff9a3c}
+  button:disabled{opacity:.6;cursor:default}
   main{max-width:860px;margin:0 auto;padding:24px 20px 60px}
   .card{background:#11161d;border:1px solid #1f2937;border-radius:10px;padding:18px 20px;margin-bottom:16px}
   .card h2{margin:0 0 12px;font-size:15px;text-transform:uppercase;letter-spacing:.5px;color:#8b949e}
@@ -36,7 +37,7 @@
 <body>
 <header>
   <h1>Site Inspector</h1>
-  <p class="sub">Public data only — DNS, TLS, headers, tech stack</p>
+  <p class="sub">Public data only — DNS, TLS, headers, tech stack, public API docs</p>
   <div class="row">
     <input id="u" placeholder="example.com" autocomplete="off">
     <button type="button" id="go">Inspect</button>
@@ -133,6 +134,28 @@
     });
     p.push(card('Published files', '<table>' + fRows + '</table>'));
 
+    if (d.apiDocs && d.apiDocs.found.length) {
+      var apiInner = '<table>' + d.apiDocs.found.map(function (f) {
+        return '<tr><th>' + esc(f.kind) + '</th><td>' + esc(f.url) +
+          (f.title ? '<br><span class="muted small">' + esc(f.title) + (f.version ? ' v' + esc(f.version) : '') + '</span>' : '') +
+          '</td></tr>';
+      }).join('') + '</table>';
+
+      if (d.apiDocs.spec && d.apiDocs.spec.servers && d.apiDocs.spec.servers.length) {
+        apiInner += '<p class="muted small">Servers: ' + esc(d.apiDocs.spec.servers.join(', ')) + '</p>';
+      }
+
+      if (d.apiDocs.spec && d.apiDocs.spec.endpoints.length) {
+        apiInner += '<h2 style="margin-top:18px">Endpoints (' + d.apiDocs.spec.endpoints.length + ')</h2><table>' +
+          d.apiDocs.spec.endpoints.map(function (e) {
+            return '<tr><th>' + esc(e.methods.join(', ') || '—') + '</th><td>' + esc(e.path) + '</td></tr>';
+          }).join('') + '</table>';
+      }
+      p.push(card('Public API docs', apiInner));
+    } else {
+      p.push(card('Public API docs', '<p class="muted">Koi publicly published API spec nahi mili.</p>'));
+    }
+
     out.innerHTML = p.join('');
   }
 
@@ -166,4 +189,4 @@
 })();
 </script>
 </body>
-</html>
+ </html>
