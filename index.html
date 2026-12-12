@@ -10,7 +10,7 @@
   header{padding:48px 20px 24px;text-align:center;border-bottom:1px solid #1f2937}
   h1{margin:0 0 6px;font-size:26px}
   .sub{color:#8b949e;margin:0 0 22px;font-size:14px}
-  form{display:flex;gap:8px;max-width:520px;margin:0 auto}
+  .row{display:flex;gap:8px;max-width:520px;margin:0 auto}
   input{flex:1;padding:12px 14px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:15px}
   input:focus{outline:none;border-color:#f6821f}
   button{padding:12px 20px;border:0;border-radius:8px;background:#f6821f;color:#0b0f14;font-weight:600;font-size:15px;cursor:pointer}
@@ -37,63 +37,133 @@
 <header>
   <h1>Site Inspector</h1>
   <p class="sub">Public data only — DNS, TLS, headers, tech stack</p>
-  <form id="f">
-    <input id="u" placeholder="example.com" autocomplete="off" required>
-    <button type="submit">Inspect</button>
-  </form>
+  <div class="row">
+    <input id="u" placeholder="example.com" autocomplete="off">
+    <button type="button" id="go">Inspect</button>
+  </div>
 </header>
 <main id="out"></main>
+
 <script>
-const form = document.getElementById('f');
-const input = document.getElementById('u');
-const out = document.getElementById('out');
+(function () {
+  var out = document.getElementById('out');
+  var input = document.getElementById('u');
+  var btn = document.getElementById('go');
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const kv = (o) => '<table>' + Object.entries(o).map(([k,v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('') + '</table>';
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const url = input.value.trim();
-  if (!url) return;
-  out.innerHTML = '<p class="muted">Inspecting…</p>';
-  try {
-    const r = await fetch('/api/inspect?url=' + encodeURIComponent(url));
-    const d = await r.json();
-    if (!r.ok) { out.innerHTML = `<div class="card err">${esc(d.error || 'Request failed')}</div>`; return; }
-    render(d);
-  } catch (err) {
-    out.innerHTML = `<div class="card err">${esc(err.message)}</div>`;
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
   }
-});
 
-function render(d) {
-  const p = [];
+  function kv(o) {
+    var rows = '';
+    Object.keys(o).forEach(function (k) {
+      rows += '<tr><th>' + esc(k) + '</th><td>' + esc(o[k]) + '</td></tr>';
+    });
+    return '<table>' + rows + '</table>';
+  }
 
-  p.push(`<div class="card"><h2>Overview</h2>${kv({
-    'Final URL': d.finalUrl,
-    'HTTP status': d.status,
-    'TTFB': d.timing.ttfbMs + ' ms',
-    'Total': d.timing.totalMs + ' ms',
-    'Redirects': d.redirects.length,
-    'Security headers': d.security.score + '/' + d.security.max
-  })}</div>`);
+  function card(title, inner) {
+    return '<div class="card"><h2>' + title + '</h2>' + inner + '</div>';
+  }
 
-  p.push(`<div class="card"><h2>Tech stack</h2>${d.tech.length
-    ? '<div class="chips">' + d.tech.map(t => `<span class="chip">${esc(t)}</span>`).join('') + '</div>'
-    : '<p class="muted">Nothing detected</p>'}</div>`);
+  function fail(msg) {
+    out.innerHTML = '<div class="card err">' + esc(msg) + '</div>';
+  }
 
-  p.push(`<div class="card"><h2>Security headers <span class="badge">${d.security.score}/${d.security.max}</span></h2><table>${
-    d.security.checks.map(c => `<tr><th>${esc(c.header)}</th><td>${c.present ? '<span class="ok">present</span>' : '<span class="bad">missing</span>'}</td></tr>`).join('')
-  }</table></div>`);
+  window.addEventListener('error', function (e) {
+    fail('JS error: ' + (e.message || 'unknown'));
+  });
 
-  const rows = Object.entries(d.dns).filter(([, v]) => v.length)
-    .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v.map(esc).join('<br>')}</td></tr>`).join('');
-  p.push(`<div class="card"><h2>DNS</h2>${rows ? `<table>${rows}</table>` : '<p class="muted">No records found</p>'}</div>`);
+  function render(d) {
+    var p = [];
 
-  if (d.tls) p.push(`<div class="card"><h2>TLS certificate</h2>${kv({
-    'Issuer': d.tls.issuer,
-    'Valid from': d.tls.notBefore,
-    'Valid to': d.tls.notAfter,
-    'Certificates seen': d.tls.totalCerts
-  })}<p class="muted small">Names: ${esc(d.tls.names.join(', '))}</p></div>`) 
+    p.push(card('Overview', kv({
+      'Final URL': d.finalUrl,
+      'HTTP status': d.status,
+      'TTFB': d.timing.ttfbMs + ' ms',
+      'Total': d.timing.totalMs + ' ms',
+      'Redirects': d.redirects.length,
+      'Security headers': d.security.score + '/' + d.security.max
+    })));
 
+    p.push(card('Tech stack', d.tech.length
+      ? '<div class="chips">' + d.tech.map(function (t) { return '<span class="chip">' + esc(t) + '</span>'; }).join('') + '</div>'
+      : '<p class="muted">Nothing detected</p>'));
+
+    var secRows = d.security.checks.map(function (c) {
+      return '<tr><th>' + esc(c.header) + '</th><td>' +
+        (c.present ? '<span class="ok">present</span>' : '<span class="bad">missing</span>') + '</td></tr>';
+    }).join('');
+    p.push(card('Security headers <span class="badge">' + d.security.score + '/' + d.security.max + '</span>',
+      '<table>' + secRows + '</table>'));
+
+    var dnsRows = '';
+    Object.keys(d.dns).forEach(function (k) {
+      var v = d.dns[k];
+      if (!v || !v.length) return;
+      dnsRows += '<tr><th>' + esc(k) + '</th><td>' + v.map(esc).join('<br>') + '</td></tr>';
+    });
+    p.push(card('DNS', dnsRows ? '<table>' + dnsRows + '</table>' : '<p class="muted">No records found</p>'));
+
+    if (d.tls) {
+      p.push(card('TLS certificate', kv({
+        'Issuer': d.tls.issuer,
+        'Valid from': d.tls.notBefore,
+        'Valid to': d.tls.notAfter,
+        'Certificates seen': d.tls.totalCerts
+      }) + '<p class="muted small">Names: ' + esc(d.tls.names.join(', ')) + '</p>'));
+    }
+
+    if (d.redirects.length) {
+      var rRows = d.redirects.map(function (r) {
+        return '<tr><th>' + r.status + '</th><td>' + esc(r.from) + ' → ' + esc(r.to) + '</td></tr>';
+      }).join('');
+      p.push(card('Redirect chain', '<table>' + rRows + '</table>'));
+    }
+
+    p.push(card('Response headers', kv(d.headers)));
+
+    var fRows = '';
+    Object.keys(d.files).forEach(function (k) {
+      var v = d.files[k];
+      fRows += '<tr><th>' + esc(k) + '</th><td>' +
+        (v.found ? '<span class="ok">found</span>' : '<span class="bad">not found</span>') + '</td></tr>';
+    });
+    p.push(card('Published files', '<table>' + fRows + '</table>'));
+
+    out.innerHTML = p.join('');
+  }
+
+  function inspect() {
+    var url = input.value.trim();
+    if (!url) { fail('Pehle koi URL daalo.'); return; }
+    out.innerHTML = '<p class="muted">Inspecting…</p>';
+    btn.disabled = true;
+
+    fetch('/api/inspect?url=' + encodeURIComponent(url))
+      .then(function (r) {
+        return r.text().then(function (txt) {
+          var data;
+          try { data = JSON.parse(txt); }
+          catch (e) {
+            throw new Error('API ne JSON nahi bheja (HTTP ' + r.status + '). Matlab functions/api/inspect.js deploy nahi hua. Response: ' + txt.slice(0, 120));
+          }
+          if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+          return data;
+        });
+      })
+      .then(render)
+      .catch(function (e) { fail(e.message); })
+      .then(function () { btn.disabled = false; });
+  }
+
+  btn.addEventListener('click', inspect);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); inspect(); }
+  });
+})();
+</script>
+</body>
+</html>
