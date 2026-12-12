@@ -41,7 +41,7 @@ async function discoverApiDocs(origin) {
     try {
       const r = await fetch(url, {
         headers: {
-          'user-agent': 'SiteInspector/1.0 (public-data-only)',
+          'user-agent': 'SiteInspector/1.0 (public and private-data-only)',
           accept: 'application/json, text/plain, */*',
         },
       });
